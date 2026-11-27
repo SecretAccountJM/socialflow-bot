@@ -1,0 +1,48 @@
+name: SocialFlow Auto Monitor
+
+on:
+  schedule:
+    # Runs automatically every 2 hours (set once, never touch again)
+    - cron: '0 */2 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Run even if paused via /pause'
+        required: false
+        default: 'true'
+
+concurrency:
+  group: socialflow-monitor
+  cancel-in-progress: false
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium (only when needed)
+        if: ${{ vars.DRY_RUN != 'true' }}
+        run: npx playwright install chromium --with-deps
+
+      - name: Run SocialFlow worker
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_USER_ID: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
+          MONITOR_TARGET_URL: ${{ secrets.MONITOR_TARGET_URL }}
+          DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
+          FORCE_CHECK: ${{ github.event.inputs.force || 'false' }}
+        run: npm run worker

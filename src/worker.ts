@@ -1,0 +1,143 @@
+import 'dotenv/config';
+import { computeCooldownUntil } from './lib/cooldown.js';
+import { discoverVideosForAccount, filterNewVideos } from './lib/discovery.js';
+import { runMonitorBatch } from './lib/monitor.js';
+import { planRotationTasks } from './lib/rotation.js';
+import {
+  createSupabaseAdmin,
+  loadAccounts,
+  loadBotSettings,
+  loadServiceStates,
+  loadVideos,
+  recordCheckOutcome,
+  saveDiscoveredVideos,
+} from './lib/supabase.js';
+import { sendTelegramMessage } from './lib/telegram.js';
+import { resolveServiceMonitorUrl } from './types.js';
+
+async function main() {
+  const forceRun = process.argv.includes('--force') || process.env.FORCE_CHECK === 'true';
+  const db = createSupabaseAdmin();
+  const settings = await loadBotSettings(db);
+
+  if (!settings.auto_check_enabled && !forceRun) {
+    console.log('Auto-check is paused via /pause. Exiting.');
+    return;
+  }
+
+  const accounts = await loadAccounts(db);
+  let videos = await loadVideos(db);
+  const existingUrls = new Set(videos.map((v) => v.url));
+
+  // 1. Auto-discover new public videos and auto-save to Supabase
+  const newlyAddedSummary: string[] = [];
+  for (const account of accounts) {
+    if (!account.enabled || !account.auto_discover) continue;
+    const discovered = await discoverVideosForAccount(account);
+    const fresh = filterNewVideos(discovered, existingUrls);
+    if (fresh.length > 0) {
+      const inserted = await saveDiscoveredVideos(db, account, fresh);
+      for (const v of inserted) {
+        existingUrls.add(v.url);
+        videos.push(v);
+      }
+      if (inserted.length > 0) {
+        newlyAddedSummary.push(`• ${account.label} (${account.platform}): +${inserted.length} new video(s)`);
+      }
+    }
+  }
+
+  // 2. Plan next rotation tasks (account-level & video-level, respecting cooldowns)
+  const states = await loadServiceStates(db);
+  const now = new Date();
+  const tasks = planRotationTasks({
+    accounts,
+    videos,
+    states,
+    now,
+    maxItemsPerRun: settings.max_items_per_run,
+  });
+
+  if (tasks.length === 0) {
+    console.log('All accounts/videos are currently on cooldown. Skipping browser launch.');
+    if (newlyAddedSummary.length > 0) {
+      await sendTelegramMessage(
+        `🆕 Auto-detected new videos:\n${newlyAddedSummary.join('\n')}`
+      );
+    }
+    return;
+  }
+
+  console.log(`Planned ${tasks.length} task(s):`);
+  for (const t of tasks) {
+    console.log(` - [${t.platform}] ${t.account.label} | ${t.serviceType} | ${t.targetUrl}`);
+  }
+
+  // 3. Run Playwright permitted availability checks
+  const outcomes = await runMonitorBatch(tasks);
+
+  // 4. Persist results & cooldowns to Supabase
+  const readyLines: string[] = [];
+  const noticeLines: string[] = [];
+
+  for (const { task, result } of outcomes) {
+    const checkedAt = new Date();
+    const cooldownUntil = computeCooldownUntil(
+      task.serviceType,
+      result.status,
+      checkedAt,
+      settings,
+      result.cooldownMinutes
+    );
+
+    await recordCheckOutcome(db, {
+      accountId: task.account.id,
+      videoId: task.video?.id ?? null,
+      platform: task.platform,
+      serviceType: task.serviceType,
+      status: result.status,
+      checkedAt: checkedAt.toISOString(),
+      cooldownUntil,
+      message: result.message,
+    });
+
+    const itemLabel = `${task.account.label} [${task.platform} / ${task.serviceType}]`;
+    const serviceUrl = resolveServiceMonitorUrl(
+      process.env.MONITOR_TARGET_URL?.trim(),
+      task.platform,
+      task.serviceType
+    );
+    if (result.status === 'ready') {
+      readyLines.push(
+        serviceUrl
+          ? `✅ ${itemLabel}\n   Target: ${task.targetUrl}\n   Service: ${serviceUrl}`
+          : `✅ ${itemLabel}\n   ${task.targetUrl}`
+      );
+    } else if (result.status === 'blocked_captcha') {
+      noticeLines.push(`🛑 ${itemLabel}: CAPTCHA/restriction detected (paused).`);
+    } else if (result.status === 'daily_limit') {
+      noticeLines.push(`⏳ ${itemLabel}: Daily limit (24h) — next run will rotate.`);
+    }
+  }
+
+  // 5. Send Telegram notification if anything is ready, discovered, or blocked
+  const sections: string[] = [];
+  if (newlyAddedSummary.length > 0) {
+    sections.push(`🆕 Auto-discovered videos:\n${newlyAddedSummary.join('\n')}`);
+  }
+  if (readyLines.length > 0) {
+    sections.push(`📣 Ready for review:\n${readyLines.join('\n')}`);
+  }
+  if (noticeLines.length > 0) {
+    sections.push(`ℹ️ Status notices:\n${noticeLines.join('\n')}`);
+  }
+
+  if (sections.length > 0) {
+    await sendTelegramMessage(sections.join('\n\n'));
+  }
+}
+
+main().catch((err) => {
+  console.error('Worker failed:', err);
+  process.exit(1);
+});
