@@ -101,7 +101,7 @@ async function main() {
       message: result.message,
     });
 
-    const itemLabel = `${task.account.label} [${task.platform} / ${task.serviceType}]`;
+    const itemLabel = `${task.account.label} • ${task.serviceType.toUpperCase()} (${task.platform})`;
     const serviceUrl = resolveServiceMonitorUrl(
       process.env.MONITOR_TARGET_URL?.trim(),
       task.platform,
@@ -110,13 +110,15 @@ async function main() {
     if (result.status === 'ready') {
       readyLines.push(
         serviceUrl
-          ? `✅ ${itemLabel}\n   Target: ${task.targetUrl}\n   Service: ${serviceUrl}`
-          : `✅ ${itemLabel}\n   ${task.targetUrl}`
+          ? `✅ ${itemLabel}\n   Link: ${task.targetUrl}\n   Open: ${serviceUrl}`
+          : `✅ ${itemLabel}\n   Link: ${task.targetUrl}`
       );
     } else if (result.status === 'blocked_captcha') {
-      noticeLines.push(`🛑 ${itemLabel}: CAPTCHA/restriction detected (paused).`);
+      noticeLines.push(`🛑 ${itemLabel} — CAPTCHA/restriction (paused)`);
     } else if (result.status === 'daily_limit') {
-      noticeLines.push(`⏳ ${itemLabel}: Daily limit (24h) — next run will rotate.`);
+      noticeLines.push(`⏳ ${itemLabel} — Daily limit (24h), rotating next`);
+    } else if (result.status === 'cooldown') {
+      noticeLines.push(`⏳ ${itemLabel} — ${result.message}`);
     }
   }
 

@@ -15,6 +15,22 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
 });
 
+const PLATFORM_SERVICES: Record<string, string[]> = {
+  youtube: ['views', 'likes', 'subscribers'],
+  facebook: ['views', 'reactions', 'followers'],
+  tiktok: ['views', 'likes', 'shares', 'saves', 'followers'],
+};
+
+function formatRemaining(cooldownUntil: string | null): string {
+  if (!cooldownUntil) return '';
+  const diffMs = Date.parse(cooldownUntil) - Date.now();
+  if (Number.isNaN(diffMs) || diffMs <= 0) return '';
+  const totalMins = Math.ceil(diffMs / 60_000);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return hours > 0 ? `${hours}h ${mins}m left` : `${mins}m left`;
+}
+
 function detectPlatform(url: string): 'youtube' | 'facebook' | 'tiktok' | null {
   const lower = url.toLowerCase();
   if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
@@ -90,6 +106,8 @@ Deno.serve(async (req) => {
         '• /addaccount <youtube|facebook|tiktok> <label> <profile_url>',
         '  Example: /addaccount facebook FB1 https://facebook.com/yourpage',
         '• /add <video_url> [account_label]',
+        '• /status [account_no_or_label] — check done vs pending per service',
+        '  Example: /status 1  or  /status FB1',
         '• /list — show accounts, videos, and cooldowns',
         '• /remove <video_id_prefix> — remove a video',
         '• /check — run check immediately via GitHub Actions',
@@ -155,6 +173,91 @@ Deno.serve(async (req) => {
         ? `❌ Could not add account: ${error.message}`
         : `✅ Added account #${(count ?? 0) + 1}: ${label} (${platform})\nAuto-discover: ON`
     );
+    return new Response('OK', { status: 200 });
+  }
+
+  if (
+    text.startsWith('/status') ||
+    text.startsWith('/checkstatus') ||
+    text.startsWith('/checkstatues')
+  ) {
+    const queryArg = text.split(/\s+/).slice(1).join(' ').trim();
+    const [{ data: accounts }, { data: videos }, { data: states }] = await Promise.all([
+      db.from('accounts').select('*').order('platform').order('sort_order'),
+      db.from('videos').select('*').eq('enabled', true),
+      db.from('service_states').select('*'),
+    ]);
+
+    const allAccounts = accounts ?? [];
+    if (allAccounts.length === 0) {
+      await reply(chatId, '⚠️ Wala pang accounts. Gumamit muna ng /addaccount.');
+      return new Response('OK', { status: 200 });
+    }
+
+    let selected = allAccounts;
+    if (queryArg) {
+      const asIndex = Number.parseInt(queryArg.replace(/^account\s*/i, ''), 10);
+      if (!Number.isNaN(asIndex) && asIndex >= 1 && asIndex <= allAccounts.length) {
+        selected = [allAccounts[asIndex - 1]];
+      } else {
+        const lower = queryArg.toLowerCase();
+        selected = allAccounts.filter(
+          (a) => a.label.toLowerCase() === lower || a.platform.toLowerCase() === lower
+        );
+      }
+      if (selected.length === 0) {
+        await reply(
+          chatId,
+          `❌ Walang mahanap na account para sa "${queryArg}".\nSubukan: /status 1 o /status`
+        );
+        return new Response('OK', { status: 200 });
+      }
+    }
+
+    const blocks: string[] = [];
+    for (const acc of selected) {
+      const accNum = allAccounts.findIndex((a) => a.id === acc.id) + 1;
+      const accVideos = (videos ?? []).filter((v) => v.account_id === acc.id);
+      const accStates = (states ?? []).filter((s) => s.account_id === acc.id);
+      const services = PLATFORM_SERVICES[acc.platform] ?? ['views', 'likes', 'followers'];
+
+      let doneCount = 0;
+      let pendingCount = 0;
+      const svcLines: string[] = [];
+
+      for (const svc of services) {
+        const matching = accStates.filter((s) => s.service_type === svc);
+        // Pick most recent state for this service
+        matching.sort((a, b) => Date.parse(b.updated_at ?? '0') - Date.parse(a.updated_at ?? '0'));
+        const latest = matching[0];
+        const remaining = formatRemaining(latest?.cooldown_until ?? null);
+
+        if (!latest) {
+          pendingCount++;
+          svcLines.push(`  ⚪ ${svc}: Pending (hindi pa na-check)`);
+        } else if (latest.status === 'blocked_captcha') {
+          pendingCount++;
+          svcLines.push(`  🛑 ${svc}: Paused (CAPTCHA${remaining ? `, ${remaining}` : ''})`);
+        } else if (remaining) {
+          doneCount++;
+          const tag = latest.status === 'daily_limit' ? 'Daily Limit' : 'Done / Cooldown';
+          svcLines.push(`  ✅ ${svc}: ${tag} (${remaining})`);
+        } else {
+          pendingCount++;
+          svcLines.push(`  🟡 ${svc}: Ready / Pending next run`);
+        }
+      }
+
+      blocks.push(
+        [
+          `📊 Account #${accNum} — ${acc.label} (${acc.platform.toUpperCase()})`,
+          `🎬 Videos: ${accVideos.length} | ✅ Done: ${doneCount} | 🟡 Pending: ${pendingCount}`,
+          ...svcLines,
+        ].join('\n')
+      );
+    }
+
+    await reply(chatId, blocks.join('\n\n'));
     return new Response('OK', { status: 200 });
   }
 
