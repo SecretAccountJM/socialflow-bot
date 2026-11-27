@@ -7,7 +7,7 @@ create extension if not exists pgcrypto;
 create table if not exists public.bot_settings (
   id integer primary key check (id = 1),
   auto_check_enabled boolean not null default true,
-  max_items_per_run integer not null default 6,
+  max_items_per_run integer not null default 30,
   default_cooldown_minutes integer not null default 60,
   followers_cooldown_hours integer not null default 24,
   updated_at timestamptz not null default now()

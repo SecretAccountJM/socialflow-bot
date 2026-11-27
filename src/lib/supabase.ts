@@ -31,7 +31,7 @@ export async function loadBotSettings(db: SupabaseClient): Promise<BotSettings> 
     data ?? {
       id: 1,
       auto_check_enabled: true,
-      max_items_per_run: 6,
+      max_items_per_run: 30,
       default_cooldown_minutes: 60,
       followers_cooldown_hours: 24,
     }
