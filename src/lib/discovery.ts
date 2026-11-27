@@ -56,6 +56,8 @@ export function extractPublicVideoLinks(
   let regex: RegExp;
   if (platform === 'tiktok') {
     regex = /https?:\/\/(?:www\.)?tiktok\.com\/@[^/"'\s\\]+\/video\/\d+/g;
+  } else if (platform === 'instagram') {
+    regex = /https?:\/\/(?:www\.)?instagram\.com\/(?:reel|p)\/[\w-]+\/?/g;
   } else if (platform === 'facebook') {
     regex = /https?:\/\/(?:www\.)?facebook\.com\/(?:reel\/\d+|[^/"'\s\\]+\/videos\/\d+|watch\/\?v=\d+)/g;
   } else {

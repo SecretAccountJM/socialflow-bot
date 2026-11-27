@@ -45,7 +45,7 @@ export function planRotationTasks(input: RotationInput): PlannedTask[] {
     states,
     now,
     maxItemsPerRun,
-    platformOrder = ['youtube', 'facebook', 'tiktok'],
+    platformOrder = ['youtube', 'facebook', 'tiktok', 'instagram'],
   } = input;
 
   if (maxItemsPerRun <= 0) return [];

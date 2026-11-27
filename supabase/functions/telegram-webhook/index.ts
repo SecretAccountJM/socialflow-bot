@@ -16,6 +16,7 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 });
 
 const PLATFORM_SERVICES: Record<string, string[]> = {
+  instagram: ['likes', 'views', 'followers', 'story_views'],
   youtube: ['views', 'likes', 'subscribers'],
   facebook: ['views', 'reactions', 'followers'],
   tiktok: ['views', 'likes', 'shares', 'saves', 'followers'],
@@ -31,10 +32,11 @@ function formatRemaining(cooldownUntil: string | null): string {
   return hours > 0 ? `${hours}h ${mins}m left` : `${mins}m left`;
 }
 
-function detectPlatform(url: string): 'youtube' | 'facebook' | 'tiktok' | null {
+function detectPlatform(url: string): 'youtube' | 'facebook' | 'instagram' | 'tiktok' | null {
   const lower = url.toLowerCase();
   if (lower.includes('youtube.com') || lower.includes('youtu.be')) return 'youtube';
   if (lower.includes('facebook.com') || lower.includes('fb.watch')) return 'facebook';
+  if (lower.includes('instagram.com')) return 'instagram';
   if (lower.includes('tiktok.com')) return 'tiktok';
   return null;
 }
@@ -102,8 +104,8 @@ Deno.serve(async (req) => {
       [
         '🤖 SocialFlow Bot Commands:',
         '',
-        '• Paste any YT / FB / TikTok video link directly to add it to queue.',
-        '• /addaccount <youtube|facebook|tiktok> <label> <profile_url>',
+        '• Paste any YT / FB / IG / TikTok video link directly to add it to queue.',
+        '• /addaccount <youtube|facebook|instagram|tiktok> <label> <profile_url>',
         '  Example: /addaccount facebook FB1 https://facebook.com/yourpage',
         '• /add <video_url> [account_label]',
         '• /status [account_no_or_label] — check done vs pending per service',
@@ -141,15 +143,15 @@ Deno.serve(async (req) => {
   if (text.startsWith('/addaccount')) {
     const parts = text.split(/\s+/);
     if (parts.length < 4) {
-      await reply(chatId, 'Usage: /addaccount <youtube|facebook|tiktok> <label> <profile_url>');
+      await reply(chatId, 'Usage: /addaccount <youtube|facebook|instagram|tiktok> <label> <profile_url>');
       return new Response('OK', { status: 200 });
     }
     const platform = parts[1].toLowerCase();
     const label = parts[2];
     const profileUrl = parts[3];
 
-    if (!['youtube', 'facebook', 'tiktok'].includes(platform)) {
-      await reply(chatId, 'Platform must be: youtube, facebook, or tiktok.');
+    if (!['youtube', 'facebook', 'instagram', 'tiktok'].includes(platform)) {
+      await reply(chatId, 'Platform must be: youtube, facebook, instagram, or tiktok.');
       return new Response('OK', { status: 200 });
     }
 
@@ -316,7 +318,7 @@ Deno.serve(async (req) => {
     const videoUrl = urlMatch[0];
     const platform = detectPlatform(videoUrl);
     if (!platform) {
-      await reply(chatId, '❌ Supported links: YouTube, Facebook, or TikTok.');
+      await reply(chatId, '❌ Supported links: YouTube, Facebook, Instagram, or TikTok.');
       return new Response('OK', { status: 200 });
     }
 

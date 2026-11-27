@@ -1,3 +1,4 @@
+import { likesService, nextFreeTask, nextLikesVideo, pending, runService } from './lib/zefame.js';
 import 'dotenv/config';
 import { computeCooldownUntil } from './lib/cooldown.js';
 import { discoverVideosForAccount, filterNewVideos } from './lib/discovery.js';
@@ -50,6 +51,32 @@ async function main() {
   // 2. Plan next rotation tasks (account-level & video-level, respecting cooldowns)
   const states = await loadServiceStates(db);
   const now = new Date();
+  const allServices = process.env.ZEFAME_FREE_SERVICES === 'true';
+  if (allServices || process.env.ZEFAME_FREE_LIKES === 'true') {
+    const likes = allServices ? undefined : nextLikesVideo(accounts, videos, states, now);
+    const target = allServices ? nextFreeTask(accounts, videos, states, now) : likes && {
+      ...likes, platform: likes.account.platform, targetUrl: likes.video.url, serviceType: likesService(likes.account.platform),
+    };
+    if (!target) return;
+    if (process.env.DRY_RUN !== 'false') {
+      console.log(`[DRY RUN] Next free ${target.serviceType} request: ${target.targetUrl}`);
+      return;
+    }
+    const identifiers = {
+      accountId: target.account.id, videoId: target.video?.id ?? null,
+      platform: target.platform, serviceType: target.serviceType,
+    };
+    const result = await runService(target, async () => {
+      await recordCheckOutcome(db, { ...identifiers, checkedAt: new Date().toISOString(),
+        status: 'error', cooldownUntil: null, message: pending });
+    });
+    const finished = new Date();
+    await recordCheckOutcome(db, { ...identifiers, checkedAt: finished.toISOString(),
+      status: result.status, message: result.message,
+      cooldownUntil: computeCooldownUntil(identifiers.serviceType, result.status, finished, settings, result.cooldownMinutes) });
+    await sendTelegramMessage(`${target.account.label} • ${target.serviceType} • ${target.targetUrl}\n${result.message}`);
+    return;
+  }
   const tasks = planRotationTasks({
     accounts,
     videos,
@@ -143,3 +170,5 @@ main().catch((err) => {
   console.error('Worker failed:', err);
   process.exit(1);
 });
+
+

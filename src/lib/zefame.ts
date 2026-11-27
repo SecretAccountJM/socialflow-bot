@@ -1,0 +1,94 @@
+import { chromium, type Page } from 'playwright';
+import type { Account, CheckResult, ServiceState, Video } from '../types.js';
+import { resolveServiceMonitorUrl, type Platform, type PlannedTask, ACCOUNT_LEVEL_SERVICES, PLATFORM_SERVICES } from '../types.js';
+import { classifyPageText } from './monitor.js';
+
+const previousAcceptance = 'Zefame accepted the free TikTok likes request.';
+export const accepted = 'Zefame accepted the free likes request.';
+export function likesService(platform: Platform): 'reactions' | 'likes' {
+  return platform === 'facebook' ? 'reactions' : 'likes';
+}
+export const pending = 'Submission outcome unknown. Check the request before resuming.';
+
+export function nextLikesVideo(accounts: Account[], videos: Video[], states: ServiceState[], now: Date) {
+  const likes = states.filter(s => s.service_type === likesService(s.platform));
+  if (likes.some(s => s.last_message === pending ||
+    (s.cooldown_until && Date.parse(s.cooldown_until) > now.getTime()))) return;
+  const history = likes.filter(s => s.last_message === accepted || s.last_message === previousAcceptance)
+    .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
+  const queue = accounts.filter(a => a.enabled)
+    .sort((a, b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  const last = queue.findIndex(a => a.id === history[0]?.account_id);
+  for (const account of [...queue.slice(last + 1), ...queue.slice(0, last + 1)]) {
+    const rank = (v: Video) => history.find(s => s.video_id === v.id)?.last_checked_at ?? '';
+    const video = videos.filter(v => v.enabled && v.account_id === account.id && v.platform === account.platform)
+      .sort((a, b) => rank(a).localeCompare(rank(b)) || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id))[0];
+    if (video) return { account, video };
+  }
+}
+
+export function nextFreeTask(accounts: Account[], videos: Video[], states: ServiceState[], now: Date): PlannedTask | undefined {
+  const active = (s: ServiceState) => Date.parse(s.cooldown_until ?? '') > now.getTime();
+  if (states.some(s => s.last_message === pending || (active(s) && ['cooldown', 'daily_limit', 'blocked_captcha'].includes(s.status)))) return;
+  const confirmed = states.filter(s => [accepted, previousAcceptance, 'Zefame accepted the request.'].includes(s.last_message ?? ''))
+    .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
+  const queue = accounts.filter(a => a.enabled).sort((a,b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
+  const start = queue.findIndex(a => a.id === confirmed[0]?.account_id) + 1;
+  for (const account of [...queue.slice(start), ...queue.slice(0,start)]) {
+    const lastUsed = (service: string) => confirmed.find(s => s.platform === account.platform && s.service_type === service)?.last_checked_at ?? '';
+    const services = [...PLATFORM_SERVICES[account.platform]].sort((a,b) => lastUsed(a).localeCompare(lastUsed(b)));
+    for (const serviceType of services) {
+      const matches = (s: ServiceState) => s.platform === account.platform && s.service_type === serviceType;
+      if (states.some(s => matches(s) && active(s))) continue;
+      const base = { account, platform: account.platform, serviceType };
+      if (ACCOUNT_LEVEL_SERVICES.has(serviceType)) return { ...base, video: null, targetUrl: account.profile_url };
+      const rank = (v: Video) => confirmed.find(s => matches(s) && s.video_id === v.id)?.last_checked_at ?? '';
+      const video = videos.filter(v => v.enabled && v.account_id === account.id && v.platform === account.platform &&
+        (account.platform !== 'instagram' || serviceType !== 'views' || /\/reels?\//i.test(v.url)))
+        .sort((a,b) => rank(a).localeCompare(rank(b)) || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id))[0];
+      if (video) return { ...base, video, targetUrl: video.url };
+    }
+  }
+}
+
+export async function submitService(page: Page, task: PlannedTask, beforeClick: () => Promise<void>): Promise<CheckResult> {
+  const { serviceType: service, platform } = task;
+  const url = resolveServiceMonitorUrl('https://zefame.com', platform, service);
+  if (!url) throw new Error('Missing likes page');
+  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const body = page.locator('body');
+  const classify = async () => classifyPageText(await body.innerText(), platform, service);
+  const initial = await classify();
+  if (initial.status !== 'ready') return initial;
+  if (await page.getByText(/maintenance: service temporarily unavailable/i).first().isVisible()) {
+    return { status: 'error', message: 'Service temporarily unavailable.' };
+  }
+  const input = page.getByPlaceholder(/paste your/i);
+  const button = page.getByRole('button', { name: /^get now/i });
+  await input.fill(task.targetUrl);
+  await button.click({ trial: true });
+  if (new URL(page.url()).origin !== 'https://zefame.com') throw new Error('Unexpected service origin');
+  const success = page.getByRole('heading', { name: /^success$/i });
+  if (await success.isVisible()) throw new Error('Confirmation already visible before submission');
+  await beforeClick();
+  await button.click();
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    const result = await classify();
+    if (result.status !== 'ready') return result;
+    if (await success.isVisible()) return { status: 'ready', message: service === likesService(platform) ? accepted : 'Zefame accepted the request.' };
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  throw new Error(pending);
+}
+
+export async function runService(task: PlannedTask, beforeClick: () => Promise<void>) {
+  const browser = await chromium.launch();
+  try {
+    return await submitService(await browser.newPage(), task, beforeClick);
+  } finally {
+    await browser.close();
+  }
+}
+
+

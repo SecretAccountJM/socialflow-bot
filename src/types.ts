@@ -1,10 +1,11 @@
-export type Platform = 'youtube' | 'facebook' | 'tiktok';
+export type Platform = 'youtube' | 'facebook' | 'instagram' | 'tiktok';
 
 export type ServiceType =
   | 'views'
   | 'reactions'
   | 'shares'
   | 'likes'
+  | 'story_views'
   | 'saves'
   | 'followers'
   | 'subscribers';
@@ -76,15 +77,21 @@ export interface DiscoveredVideo {
 export const ACCOUNT_LEVEL_SERVICES: ReadonlySet<ServiceType> = new Set([
   'followers',
   'subscribers',
+  'story_views',
 ]);
 
 export const PLATFORM_SERVICES: Record<Platform, ServiceType[]> = {
+  instagram: ['likes', 'views', 'followers', 'story_views'],
   youtube: ['views', 'likes', 'subscribers'],
   facebook: ['views', 'reactions', 'followers'],
   tiktok: ['views', 'likes', 'shares', 'saves', 'followers'],
 };
 
 export const SERVICE_PAGE_PATHS: Partial<Record<`${Platform}:${ServiceType}`, string>> = {
+  'instagram:views': '/en/free-instagram-views',
+  'instagram:followers': '/en/free-instagram-followers',
+  'instagram:story_views': '/en/free-instagram-story-views',
+  'instagram:likes': '/en/free-instagram-likes',
   'youtube:views': '/en/free-youtube-views',
   'youtube:likes': '/en/free-youtube-likes',
   'youtube:subscribers': '/en/free-youtube-subscribers',

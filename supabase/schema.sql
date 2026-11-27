@@ -20,7 +20,7 @@ on conflict (id) do nothing;
 -- 2. Tracked social media accounts (e.g. 1 YT, 2 FB, 1 TikTok)
 create table if not exists public.accounts (
   id uuid primary key default gen_random_uuid(),
-  platform text not null check (platform in ('youtube', 'facebook', 'tiktok')),
+  platform text not null check (platform in ('youtube', 'facebook', 'instagram', 'tiktok')),
   label text not null,
   profile_url text not null,
   sort_order integer not null default 1,
@@ -34,7 +34,7 @@ create table if not exists public.accounts (
 create table if not exists public.videos (
   id uuid primary key default gen_random_uuid(),
   account_id uuid not null references public.accounts(id) on delete cascade,
-  platform text not null check (platform in ('youtube', 'facebook', 'tiktok')),
+  platform text not null check (platform in ('youtube', 'facebook', 'instagram', 'tiktok')),
   url text not null unique,
   title text,
   source text not null default 'manual' check (source in ('manual', 'auto_discovered')),
@@ -50,8 +50,8 @@ create table if not exists public.service_states (
   id uuid primary key default gen_random_uuid(),
   account_id uuid not null references public.accounts(id) on delete cascade,
   video_id uuid references public.videos(id) on delete cascade,
-  platform text not null check (platform in ('youtube', 'facebook', 'tiktok')),
-  service_type text not null check (service_type in ('views', 'reactions', 'shares', 'likes', 'saves', 'followers', 'subscribers')),
+  platform text not null check (platform in ('youtube', 'facebook', 'instagram', 'tiktok')),
+  service_type text not null check (service_type in ('views', 'reactions', 'shares', 'likes', 'story_views', 'saves', 'followers', 'subscribers')),
   status text not null default 'ready' check (status in ('ready', 'cooldown', 'daily_limit', 'blocked_captcha', 'error')),
   last_checked_at timestamptz,
   cooldown_until timestamptz,

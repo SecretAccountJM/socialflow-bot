@@ -43,6 +43,10 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_ALLOWED_USER_ID: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
           MONITOR_TARGET_URL: ${{ secrets.MONITOR_TARGET_URL }}
+          ZEFAME_FREE_SERVICES: ${{ vars.ZEFAME_FREE_SERVICES }}
+          ZEFAME_FREE_LIKES: ${{ vars.ZEFAME_FREE_LIKES }}
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
           FORCE_CHECK: ${{ github.event.inputs.force || 'false' }}
         run: npm run worker
+
+
