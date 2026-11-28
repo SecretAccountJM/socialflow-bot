@@ -110,11 +110,21 @@ async function main() {
       return { status: 'error' as const, message: 'Could not start the Zefame submission.', cooldownMinutes: undefined };
     });
     const finished = new Date();
+    // A verification prompt after the click leaves the actual order outcome unknown.
+    const needsReview = submissionStarted && result.status === 'blocked_captcha';
     await recordCheckOutcome(db, { ...identifiers, checkedAt: finished.toISOString(),
-      status: result.status, message: result.message,
+      status: result.status, message: needsReview ? pending : result.message,
       cooldownUntil: computeCooldownUntil(identifiers.serviceType, result.status, finished, settings, result.cooldownMinutes) });
     const prefix = result.status === 'ready' ? '✅ Done' : '⚠️ Update';
-    await sendTelegramMessage(`${prefix} ${label}\n${result.message}`);
+    const sent = await sendTelegramMessage(`${prefix} ${label}\n${result.message}`);
+    if (needsReview && sent) {
+      await db.from('service_states').update({ last_message: pendingNotified })
+        .eq('account_id', identifiers.accountId)
+        .eq('service_type', identifiers.serviceType)
+        .eq('last_checked_at', finished.toISOString())
+        .eq('last_message', pending)
+        .throwOnError();
+    }
     return;
   }
   const tasks = planRotationTasks({

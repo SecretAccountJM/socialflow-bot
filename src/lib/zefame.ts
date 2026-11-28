@@ -77,7 +77,16 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
     return { status: 'blocked_captcha', message: 'Zefame denied access to the service page.' };
   }
   const body = page.locator('body');
-  const classify = async () => classifyPageText(await body.innerText(), platform, service);
+  const verificationFrame = page.locator('iframe[src*="challenges.cloudflare.com"]:visible').first();
+  const classify = async (): Promise<CheckResult> => {
+    if (await verificationFrame.isVisible()) {
+      return {
+        status: 'blocked_captcha',
+        message: 'Zefame requires manual browser verification.',
+      };
+    }
+    return classifyPageText(await body.innerText(), platform, service);
+  };
   const initial = await classify();
   if (initial.status !== 'ready') return initial;
   if (await page.getByText(/maintenance: service temporarily unavailable/i).first().isVisible()) {
@@ -93,9 +102,11 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
   await beforeClick();
   await button.click();
   const errorHeading = page.getByRole('heading', { name: /an error occurred\. please try again/i });
-  const countdown = page.getByText(/please wait for the countdown to finish/i);
-  let sawCountdown = false;
-  const deadline = Date.now() + 120_000;
+  const countdown = page.getByText(/please wait for the countdown to finish/i).first();
+  const timer = page.locator('#timeTimer');
+  let stage: 'submitted' | 'countdown' | 'processing' = 'submitted';
+  // Leave time for Zefame to process the order after its 60-second countdown.
+  const deadline = Date.now() + 150_000;
   while (Date.now() < deadline) {
     const result = await classify();
     if (result.status !== 'ready') return result;
@@ -103,12 +114,23 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
     if (await errorHeading.first().isVisible()) {
       throw new Error('Zefame displayed an error without confirming the request.');
     }
-    sawCountdown ||= await countdown.first().isVisible();
+    if (stage !== 'processing' && await countdown.isVisible()) {
+      if (await timer.isVisible() && /^loading/i.test((await timer.innerText()).trim())) {
+        stage = 'processing';
+        console.log('Zefame countdown finished. Waiting for order confirmation.');
+      } else if (stage === 'submitted') {
+        stage = 'countdown';
+        console.log('Zefame verification countdown started.');
+      }
+    }
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
-  throw new Error(sawCountdown
-    ? 'Zefame showed the verification countdown but did not confirm the request within two minutes.'
-    : 'Zefame showed neither verification countdown nor confirmation within two minutes.');
+  const timeout = {
+    submitted: 'Zefame showed neither a countdown nor a confirmation.',
+    countdown: 'Zefame did not advance from the verification countdown to order processing.',
+    processing: 'Zefame finished the countdown but did not confirm the order.',
+  };
+  throw new Error(timeout[stage]);
 }
 
 export async function runService(task: PlannedTask, beforeClick: () => Promise<void>) {
