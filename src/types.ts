@@ -63,7 +63,13 @@ export interface PlannedTask {
   targetUrl: string;
 }
 
+export type FailureKind = 'timeout' | 'network' | 'unexpected';
+
 export interface CheckResult {
+  confirmed?: boolean;
+  failureKind?: FailureKind;
+  turnstileCode?: string;
+  screenshot?: string;
   status: CheckStatus;
   cooldownMinutes?: number;
   message: string;

@@ -6,6 +6,7 @@ import {
   type Platform,
   type ServiceType,
 } from '../types.js';
+import { attemptPage, logEvent, pageHttpIssue, safeText } from './diagnostics.js';
 import { parseCooldownMinutes } from './cooldown.js';
 
 const RESTRICTION_PATTERNS = [
@@ -100,40 +101,29 @@ export async function runMonitorBatch(
 
   try {
     browser = await chromium.launch({ headless: true });
-    const context = await browser.newContext({
-      userAgent:
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    });
+    const context = await browser.newContext();
 
     for (const task of tasks) {
       const page = await context.newPage();
       const servicePageUrl =
         resolveServiceMonitorUrl(targetUrl, task.platform, task.serviceType) ?? targetUrl;
       try {
-        await page.goto(servicePageUrl, { waitUntil: 'domcontentloaded', timeout: 25_000 });
-        const bodyText = (await page.locator('body').innerText()).slice(0, 6000);
-        const result = classifyPageText(bodyText, task.platform, task.serviceType);
-        outcomes.push({ task, result });
-
-        // Stop the rest of the batch immediately to respect site restrictions
-        if (result.status === 'blocked_captcha') {
-          break;
-        }
-      } catch (err) {
-        outcomes.push({
-          task,
-          result: {
-            status: 'error',
-            message: `Check failed: ${err instanceof Error ? err.message : String(err)}`,
-          },
+        const result = await attemptPage(page, async () => {
+          const response = await page.goto(servicePageUrl, { waitUntil: 'domcontentloaded', timeout: 25_000 });
+          const httpIssue = pageHttpIssue(response?.status() ?? 0, response?.headers()['retry-after']);
+          if (httpIssue) return httpIssue;
+          const bodyText = (await page.locator('body').innerText()).slice(0, 6000);
+          return classifyPageText(bodyText, task.platform, task.serviceType);
         });
+        outcomes.push({ task, result });
+        if (result.status === 'blocked_captcha' || result.message.includes('HTTP 429')) break;
       } finally {
-        await page.close();
+        await page.close().catch(error => logEvent('browser.cleanup_failed', { message: safeText(error) }));
       }
     }
   } finally {
     if (browser) {
-      await browser.close();
+      await browser.close().catch(error => logEvent('browser.cleanup_failed', { message: safeText(error) }));
     }
   }
 

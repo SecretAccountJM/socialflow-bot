@@ -71,3 +71,28 @@ npm install
 npm test
 npm run typecheck
 ```
+
+## VPS health and diagnostics
+
+Run `npm run health` on the worker host. Live GitHub Actions runs also execute this check. To run it by itself in GitHub, select **Check the runner without running the worker** when dispatching the workflow. It launches the same Playwright Chromium
+used by the worker, verifies that a test page renders, reports the Chromium
+and Playwright versions, checks whether Telegram credentials are configured,
+and queries clock synchronization through `timedatectl` or `chronyc` on Linux.
+It exits nonzero when a Linux health check fails or cannot verify clock sync.
+It makes no browser requests to the monitored provider.
+
+Install the matching browser and Linux dependencies with
+`npx playwright install --with-deps chromium`. Set the variables from
+`.env.example` through the service environment or an ignored, private
+`.env` file. Use a persistent writable `MONITOR_DATA_DIR` on the VPS.
+Use one scheduler for the worker to keep attempts serialized.
+
+The worker writes timestamped JSON lines to `events.jsonl` in that directory.
+The `screenshots/` directory contains error screens when the browser is still
+available. Keep these files private and apply a retention policy on the VPS.
+The `notifications/` directory keeps delivery markers so restarting the
+worker does not resend an ambiguous Telegram notification. Keep it between runs.
+Telegram messages use the Bot API independently of Playwright. GitHub Actions sends available error screenshots privately as part of the Telegram notification. For local runs this is enabled with `MONITOR_TELEGRAM_SCREENSHOTS=true`. For a restriction
+or unconfirmed submission, use `/holds` and confirm only after an actual
+provider Success. Availability checks and completed countdowns do not confirm
+orders.

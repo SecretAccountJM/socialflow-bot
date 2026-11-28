@@ -10,6 +10,10 @@ on:
         description: 'Run even if paused via /pause'
         required: false
         default: 'true'
+      health_only:
+        description: 'Check the runner without running the worker'
+        type: boolean
+        default: false
 
 concurrency:
   group: socialflow-monitor
@@ -33,10 +37,19 @@ jobs:
         run: npm ci
 
       - name: Install Playwright Chromium (only when needed)
-        if: ${{ vars.DRY_RUN != 'true' }}
+        if: ${{ vars.DRY_RUN != 'true' || inputs.health_only }}
         run: npx playwright install chromium --with-deps
 
+      - name: Check runner browser and clock
+        if: ${{ vars.DRY_RUN != 'true' || inputs.health_only }}
+        continue-on-error: ${{ !inputs.health_only }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ALLOWED_USER_ID: ${{ secrets.TELEGRAM_ALLOWED_USER_ID }}
+        run: npm run health
+
       - name: Run SocialFlow worker
+        if: ${{ !inputs.health_only }}
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
@@ -46,6 +59,7 @@ jobs:
           ZEFAME_FREE_SERVICES: ${{ vars.ZEFAME_FREE_SERVICES }}
           ZEFAME_FREE_LIKES: ${{ vars.ZEFAME_FREE_LIKES }}
           DRY_RUN: ${{ vars.DRY_RUN || 'true' }}
+          MONITOR_TELEGRAM_SCREENSHOTS: 'true'
           FORCE_CHECK: ${{ github.event.inputs.force || 'false' }}
         run: npm run worker
 
