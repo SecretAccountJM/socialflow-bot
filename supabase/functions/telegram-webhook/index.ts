@@ -242,7 +242,7 @@ Deno.serve(async (req) => {
           svcLines.push(`  ✅ ${svc}: Confirmed${remaining ? ` (cooldown ${remaining})` : ''}`);
         } else if (latest.last_message?.startsWith('Submission outcome unknown.')) {
           pendingCount++;
-          svcLines.push(`  ⚠️ ${svc}: Queue paused (confirmation missing)`);
+          svcLines.push(`  ⚠️ ${svc}: Service on hold (confirmation missing)`);
         } else if (latest.status === 'blocked_captcha') {
           pendingCount++;
           svcLines.push(`  🛑 ${svc}: Paused (CAPTCHA${remaining ? `, ${remaining}` : ''})`);

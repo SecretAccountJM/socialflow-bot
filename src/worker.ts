@@ -1,4 +1,4 @@
-import { isUnconfirmed, likesService, nextFreeTask, nextLikesVideo, pending, pendingNotified, runService } from './lib/zefame.js';
+import { likesService, nextFreeTask, nextLikesVideo, pending, pendingNotified, runService } from './lib/zefame.js';
 import 'dotenv/config';
 import { computeCooldownUntil } from './lib/cooldown.js';
 import { discoverVideosForAccount, filterNewVideos } from './lib/discovery.js';
@@ -53,14 +53,14 @@ async function main() {
   const now = new Date();
   const allServices = process.env.ZEFAME_FREE_SERVICES === 'true';
   if (allServices || process.env.ZEFAME_FREE_LIKES === 'true') {
-    const unconfirmed = states.find(isUnconfirmed);
+    const unconfirmed = states.find(state => state.last_message === pending);
     if (unconfirmed) {
       console.log(pending);
-      if (unconfirmed.last_message === pending && process.env.DRY_RUN === 'false') {
+      if (process.env.DRY_RUN === 'false') {
         const account = accounts.find(a => a.id === unconfirmed.account_id);
         const video = videos.find(v => v.id === unconfirmed.video_id);
         const sent = await sendTelegramMessage(
-          `⚠️ Queue paused: ${account?.label ?? unconfirmed.platform} • ${unconfirmed.service_type}\n` +
+          `⚠️ Service on hold: ${account?.label ?? unconfirmed.platform} • ${unconfirmed.service_type}\n` +
           `${video?.url ?? account?.profile_url ?? ''}\nZefame did not confirm this request. Verify it before retrying.`
         );
         if (sent) {
@@ -69,7 +69,6 @@ async function main() {
           if (error) throw error;
         }
       }
-      return;
     }
     const likes = allServices ? undefined : nextLikesVideo(accounts, videos, states, now);
     const target = allServices ? nextFreeTask(accounts, videos, states, now) : likes && {
@@ -83,6 +82,7 @@ async function main() {
       console.log(`[DRY RUN] Next free ${target.serviceType} request: ${target.targetUrl}`);
       return;
     }
+    console.log(`Checking free ${target.platform} ${target.serviceType}.`);
     const identifiers = {
       accountId: target.account.id, videoId: target.video?.id ?? null,
       platform: target.platform, serviceType: target.serviceType,
@@ -100,7 +100,7 @@ async function main() {
     }).catch(async (error: unknown) => {
       console.error('Free service attempt failed:', error);
       if (submissionStarted) {
-        const sent = await sendTelegramMessage(`⚠️ Queue paused: ${label}\nZefame did not confirm this request. Verify it before retrying.`);
+        const sent = await sendTelegramMessage(`⚠️ Service on hold: ${label}\nZefame did not confirm this request. Verify it before retrying.`);
         if (sent) {
           await recordCheckOutcome(db, { ...identifiers, checkedAt: new Date().toISOString(),
             status: 'error', cooldownUntil: null, message: pendingNotified });

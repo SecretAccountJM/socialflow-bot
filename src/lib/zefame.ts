@@ -34,7 +34,7 @@ export function nextLikesVideo(accounts: Account[], videos: Video[], states: Ser
 
 export function nextFreeTask(accounts: Account[], videos: Video[], states: ServiceState[], now: Date): PlannedTask | undefined {
   const active = (s: ServiceState) => Date.parse(s.cooldown_until ?? '') > now.getTime();
-  if (states.some(s => isUnconfirmed(s) || (active(s) && ['cooldown', 'daily_limit', 'blocked_captcha'].includes(s.status)))) return;
+  if (states.some(s => active(s) && ['cooldown', 'daily_limit', 'blocked_captcha'].includes(s.status))) return;
   const confirmed = states.filter(s => [accepted, previousAcceptance, 'Zefame accepted the request.'].includes(s.last_message ?? ''))
     .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
   const queue = accounts.filter(a => a.enabled).sort((a,b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
@@ -44,7 +44,7 @@ export function nextFreeTask(accounts: Account[], videos: Video[], states: Servi
     const services = [...PLATFORM_SERVICES[account.platform]].sort((a,b) => lastUsed(a).localeCompare(lastUsed(b)));
     for (const serviceType of services) {
       const matches = (s: ServiceState) => s.platform === account.platform && s.service_type === serviceType;
-      if (states.some(s => matches(s) && active(s))) continue;
+      if (states.some(s => matches(s) && (active(s) || isUnconfirmed(s)))) continue;
       const base = { account, platform: account.platform, serviceType };
       if (ACCOUNT_LEVEL_SERVICES.has(serviceType)) return { ...base, video: null, targetUrl: account.profile_url };
       const rank = (v: Video) => confirmed.find(s => matches(s) && s.video_id === v.id)?.last_checked_at ?? '';
@@ -60,7 +60,22 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
   const { serviceType: service, platform } = task;
   const url = resolveServiceMonitorUrl('https://zefame.com', platform, service);
   if (!url) throw new Error('Missing likes page');
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const response = await page.goto(url, { waitUntil: 'domcontentloaded' });
+  const status = response?.status();
+  if (status === 429) {
+    const retryAfter = response?.headers()['retry-after'];
+    const seconds = retryAfter && /^\d+$/.test(retryAfter)
+      ? Number(retryAfter)
+      : (Date.parse(retryAfter ?? '') - Date.now()) / 1000;
+    return {
+      status: 'cooldown',
+      cooldownMinutes: Number.isFinite(seconds) ? Math.max(1, Math.ceil(seconds / 60)) : undefined,
+      message: 'Zefame rate-limited the service page (HTTP 429).',
+    };
+  }
+  if (status === 401 || status === 403) {
+    return { status: 'blocked_captcha', message: 'Zefame denied access to the service page.' };
+  }
   const body = page.locator('body');
   const classify = async () => classifyPageText(await body.innerText(), platform, service);
   const initial = await classify();
@@ -77,14 +92,23 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
   if (await success.isVisible()) throw new Error('Confirmation already visible before submission');
   await beforeClick();
   await button.click();
+  const errorHeading = page.getByRole('heading', { name: /an error occurred\. please try again/i });
+  const countdown = page.getByText(/please wait for the countdown to finish/i);
+  let sawCountdown = false;
   const deadline = Date.now() + 120_000;
   while (Date.now() < deadline) {
     const result = await classify();
     if (result.status !== 'ready') return result;
     if (await success.isVisible()) return { status: 'ready', message: service === likesService(platform) ? accepted : 'Zefame accepted the request.' };
+    if (await errorHeading.first().isVisible()) {
+      throw new Error('Zefame displayed an error without confirming the request.');
+    }
+    sawCountdown ||= await countdown.first().isVisible();
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
-  throw new Error(pending);
+  throw new Error(sawCountdown
+    ? 'Zefame showed the verification countdown but did not confirm the request within two minutes.'
+    : 'Zefame showed neither verification countdown nor confirmation within two minutes.');
 }
 
 export async function runService(task: PlannedTask, beforeClick: () => Promise<void>) {

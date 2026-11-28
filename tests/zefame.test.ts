@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { accepted, likesService, nextFreeTask, nextLikesVideo } from '../src/lib/zefame.js';
+import { accepted, likesService, nextFreeTask, nextLikesVideo, pendingNotified } from '../src/lib/zefame.js';
 import type { Account, Video, ServiceState } from '../src/types.js';
 
 it('alternates accounts and advances each video queue only after acceptance', () => {
@@ -47,4 +47,29 @@ it('visits all 15 free services and uses the appropriate target for each', () =>
       last_checked_at: now.toISOString(), last_message: 'Zefame accepted the request.' });
   }
   expect(seen.size).toBe(15);
+});
+
+it('leaves unconfirmed TikTok likes on hold and selects shares without retrying likes', () => {
+  const account: Account = {
+    platform: 'tiktok', sort_order: 1, id: 'tt1', label: 'TT1',
+    profile_url: 'profile', enabled: true, auto_discover: false,
+  };
+  const video: Video = {
+    id: 'v1', platform: 'tiktok', account_id: account.id, url: 'video',
+    title: null, source: 'manual', enabled: true, last_checked_at: null,
+  };
+  const now = new Date(0);
+  const heldStates: Pick<ServiceState, 'service_type' | 'status' | 'cooldown_until' | 'last_message'>[] = [
+    { service_type: 'views', status: 'error', cooldown_until: new Date(60_000).toISOString(),
+      last_message: 'Unconfirmed TikTok views request deferred for review.' },
+    { service_type: 'likes', status: 'error', cooldown_until: null, last_message: pendingNotified },
+  ];
+  const states = heldStates.map(state => ({ ...state, platform: account.platform, account_id: account.id, video_id: video.id,
+    last_checked_at: now.toISOString() }));
+
+  expect(nextFreeTask([account], [video], states, now)?.serviceType).toBe('shares');
+
+  // An explicit provider cooldown continues to block live submissions.
+  states[0].status = 'cooldown';
+  expect(nextFreeTask([account], [video], states, now)).toBeUndefined();
 });
