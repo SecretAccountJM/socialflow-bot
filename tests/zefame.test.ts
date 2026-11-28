@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { accepted, likesService, nextFreeTask, nextLikesVideo, pendingNotified, manuallyConfirmed } from '../src/lib/zefame.js';
+import { accepted, likesService, nextFreeTask, nextLikesVideo, pendingNotified, manuallyConfirmed, pendingAlertClaimed } from '../src/lib/zefame.js';
 import type { Account, Video, ServiceState } from '../src/types.js';
 
 it('alternates accounts and advances each video queue only after acceptance', () => {
@@ -69,6 +69,8 @@ it('leaves unconfirmed TikTok likes on hold and selects shares without retrying 
 
   expect(nextFreeTask([account], [video], states, now)?.serviceType).toBe('shares');
 
+  states[1].last_message = pendingAlertClaimed;
+  expect(nextFreeTask([account], [video], states, now)?.serviceType).toBe('shares');
   states[1].last_message = manuallyConfirmed;
   states[1].status = 'ready';
   expect(nextFreeTask([account], [video], states, now)?.serviceType).toBe('shares');

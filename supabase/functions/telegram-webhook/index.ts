@@ -16,7 +16,7 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
 });
 
 const UNCONFIRMED = 'Submission outcome unknown. Check the request before resuming.';
-const NOTIFIED_HOLD = UNCONFIRMED + ' Telegram notified.';
+const REVIEWABLE_HOLDS = [UNCONFIRMED + ' Telegram notified.', UNCONFIRMED + ' Alert recorded.'];
 const MANUAL_CONFIRMATION = 'Zefame accepted the request (manually verified).';
 
 const PLATFORM_SERVICES: Record<string, string[]> = {
@@ -142,7 +142,7 @@ Deno.serve(async (req) => {
     }
     const { data, error } = await db.from('service_states')
       .select('id,platform,service_type,accounts(label,profile_url),videos(url)')
-      .eq('last_message', NOTIFIED_HOLD)
+      .in('last_message', REVIEWABLE_HOLDS)
       .order('last_checked_at', { ascending: false }).limit(10);
     if (error) {
       await reply(chatId, 'Could not load the requests on hold.');
@@ -181,7 +181,7 @@ Deno.serve(async (req) => {
     const now = new Date().toISOString();
     const { data, error } = await db.from('service_states')
       .update({ status: 'ready', last_message: MANUAL_CONFIRMATION, last_checked_at: now, updated_at: now })
-      .eq('id', id).eq('last_message', NOTIFIED_HOLD).select('id').maybeSingle();
+      .eq('id', id).in('last_message', REVIEWABLE_HOLDS).select('id').maybeSingle();
     await reply(chatId, error
       ? 'Could not record the confirmation.'
       : data

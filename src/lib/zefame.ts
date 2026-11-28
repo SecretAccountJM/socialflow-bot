@@ -12,9 +12,10 @@ export function likesService(platform: Platform): 'reactions' | 'likes' {
 }
 export const pending = 'Submission outcome unknown. Check the request before resuming.';
 export const pendingNotified = pending + ' Telegram notified.';
+export const pendingAlertClaimed = pending + ' Alert recorded.';
 
 export function isUnconfirmed(state: ServiceState): boolean {
-  return state.last_message === pending || state.last_message === pendingNotified;
+  return [pending, pendingNotified, pendingAlertClaimed].includes(state.last_message ?? '');
 }
 
 export function nextLikesVideo(accounts: Account[], videos: Video[], states: ServiceState[], now: Date) {

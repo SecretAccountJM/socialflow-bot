@@ -91,7 +91,7 @@ The worker writes timestamped JSON lines to `events.jsonl` in that directory.
 The `screenshots/` directory contains error screens when the browser is still
 available. Keep these files private and apply a retention policy on the VPS.
 The `notifications/` directory keeps delivery markers so restarting the
-worker does not resend an ambiguous Telegram notification. Keep it between runs.
+worker does not resend an ambiguous Telegram notification. Keep it between runs. Hold alerts also claim a Supabase row before sending so separate GitHub runners cannot alert twice for the same hold.
 Telegram messages use the Bot API independently of Playwright. GitHub Actions sends available error screenshots privately as part of the Telegram notification. For local runs this is enabled with `MONITOR_TELEGRAM_SCREENSHOTS=true`. For a restriction
 or unconfirmed submission, use `/holds` and confirm only after an actual
 provider Success. Availability checks and completed countdowns do not confirm

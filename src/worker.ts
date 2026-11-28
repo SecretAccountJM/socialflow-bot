@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { likesService, nextFreeTask, nextLikesVideo, pending, pendingNotified, runService } from './lib/zefame.js';
+import { likesService, nextFreeTask, nextLikesVideo, pending, pendingAlertClaimed, pendingNotified, runService } from './lib/zefame.js';
 import 'dotenv/config';
 import { computeCooldownUntil } from './lib/cooldown.js';
 import { discoverVideosForAccount, filterNewVideos } from './lib/discovery.js';
@@ -24,6 +24,31 @@ const runId = randomUUID();
 function holdKey(accountId: string, videoId: string | null, service: string, checkedAt: string | null): string {
   const millis = Date.parse(checkedAt ?? '');
   return JSON.stringify(['hold', accountId, videoId, service, Number.isFinite(millis) ? millis : null]);
+}
+
+async function reportHold(
+  db: ReturnType<typeof createSupabaseAdmin>,
+  hold: { accountId: string; videoId: string | null; serviceType: string; checkedAt: string | null },
+  text: string,
+  screenshot?: string
+): Promise<void> {
+  // Claim before sending so two GitHub runners cannot alert on the same hold.
+  let claim = db.from('service_states').update({ last_message: pendingAlertClaimed })
+    .eq('account_id', hold.accountId).eq('service_type', hold.serviceType).eq('last_message', pending);
+  claim = hold.videoId ? claim.eq('video_id', hold.videoId) : claim.is('video_id', null);
+  claim = hold.checkedAt ? claim.eq('last_checked_at', hold.checkedAt) : claim.is('last_checked_at', null);
+  const { data, error } = await claim.select('id').maybeSingle();
+  if (error) {
+    logEvent('worker.hold_claim_failed', { runId, message: safeText(error.message) });
+    return;
+  }
+  if (!data) return;
+  const key = holdKey(hold.accountId, hold.videoId, hold.serviceType, hold.checkedAt);
+  if (await notifyOnce(key, text, screenshot)) {
+    const { error: updateError } = await db.from('service_states').update({ last_message: pendingNotified })
+      .eq('id', data.id).eq('last_message', pendingAlertClaimed);
+    if (updateError) logEvent('worker.hold_marker_failed', { runId, message: safeText(updateError.message) });
+  }
 }
 
 function resultDetails(result: CheckResult): string {
@@ -80,16 +105,11 @@ async function main() {
       if (process.env.DRY_RUN === 'false') {
         const account = accounts.find(a => a.id === unconfirmed.account_id);
         const video = videos.find(v => v.id === unconfirmed.video_id);
-        const sent = await notifyOnce(
-          holdKey(unconfirmed.account_id, unconfirmed.video_id, unconfirmed.service_type, unconfirmed.last_checked_at),
-          `⚠️ Service on hold: ${account?.label ?? unconfirmed.platform} • ${unconfirmed.service_type}\n` +
-          `${video?.url ?? account?.profile_url ?? ''}\nZefame did not confirm this request. Use /holds to review it before retrying.`
-        );
-        if (sent) {
-          const { error } = await db.from('service_states').update({ last_message: pendingNotified })
-            .eq('id', unconfirmed.id).eq('last_message', pending);
-          if (error) throw error;
-        }
+        await reportHold(db, {
+          accountId: unconfirmed.account_id, videoId: unconfirmed.video_id,
+          serviceType: unconfirmed.service_type, checkedAt: unconfirmed.last_checked_at,
+        }, `⚠️ Service on hold: ${account?.label ?? unconfirmed.platform} • ${unconfirmed.service_type}\n` +
+          `${video?.url ?? account?.profile_url ?? ''}\nZefame did not confirm this request. Use /holds to review it before retrying.`);
       }
     }
     const likes = allServices ? undefined : nextLikesVideo(accounts, videos, states, now);
@@ -143,22 +163,16 @@ async function main() {
       process.exitCode = 1;
     }
 
-    const resultKey = needsReview
-      ? holdKey(identifiers.accountId, identifiers.videoId, identifiers.serviceType, checkedAt)
-      : `${runId}:terminal`;
     const prefix = result.confirmed === true ? '✅ Done' : '⚠️ Update';
     const instructions = needsReview
       ? '\nUse /holds in this chat to review the request. Confirm it only after Zefame shows Success.'
       : '';
     const warning = persisted ? '' : '\nThe worker could not save the result. Check the logs before retrying.';
-    const sent = await notifyOnce(resultKey, `${prefix} ${label}\n${resultDetails(result)}${instructions}${warning}`, result.screenshot);
-    if (needsReview && sent && persisted) {
-      let query = db.from('service_states').update({ last_message: pendingNotified })
-        .eq('account_id', identifiers.accountId).eq('service_type', identifiers.serviceType)
-        .eq('last_checked_at', checkedAt).eq('last_message', pending);
-      query = identifiers.videoId ? query.eq('video_id', identifiers.videoId) : query.is('video_id', null);
-      const { error } = await query;
-      if (error) logEvent('worker.hold_marker_failed', { runId, message: safeText(error.message) });
+    const notification = `${prefix} ${label}\n${resultDetails(result)}${instructions}${warning}`;
+    if (needsReview && (persisted || reservedAt)) {
+      await reportHold(db, { ...identifiers, checkedAt }, notification, result.screenshot);
+    } else {
+      await notifyOnce(`${runId}:terminal`, notification, result.screenshot);
     }
     if (result.status === 'error' && reservedAt) process.exitCode = 1;
     return;
