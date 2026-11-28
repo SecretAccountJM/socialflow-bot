@@ -9,10 +9,15 @@ export function likesService(platform: Platform): 'reactions' | 'likes' {
   return platform === 'facebook' ? 'reactions' : 'likes';
 }
 export const pending = 'Submission outcome unknown. Check the request before resuming.';
+export const pendingNotified = pending + ' Telegram notified.';
+
+export function isUnconfirmed(state: ServiceState): boolean {
+  return state.last_message === pending || state.last_message === pendingNotified;
+}
 
 export function nextLikesVideo(accounts: Account[], videos: Video[], states: ServiceState[], now: Date) {
   const likes = states.filter(s => s.service_type === likesService(s.platform));
-  if (likes.some(s => s.last_message === pending ||
+  if (likes.some(s => isUnconfirmed(s) ||
     (s.cooldown_until && Date.parse(s.cooldown_until) > now.getTime()))) return;
   const history = likes.filter(s => s.last_message === accepted || s.last_message === previousAcceptance)
     .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
@@ -29,7 +34,7 @@ export function nextLikesVideo(accounts: Account[], videos: Video[], states: Ser
 
 export function nextFreeTask(accounts: Account[], videos: Video[], states: ServiceState[], now: Date): PlannedTask | undefined {
   const active = (s: ServiceState) => Date.parse(s.cooldown_until ?? '') > now.getTime();
-  if (states.some(s => s.last_message === pending || (active(s) && ['cooldown', 'daily_limit', 'blocked_captcha'].includes(s.status)))) return;
+  if (states.some(s => isUnconfirmed(s) || (active(s) && ['cooldown', 'daily_limit', 'blocked_captcha'].includes(s.status)))) return;
   const confirmed = states.filter(s => [accepted, previousAcceptance, 'Zefame accepted the request.'].includes(s.last_message ?? ''))
     .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
   const queue = accounts.filter(a => a.enabled).sort((a,b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));

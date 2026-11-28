@@ -1,4 +1,4 @@
-import { likesService, nextFreeTask, nextLikesVideo, pending, runService } from './lib/zefame.js';
+import { isUnconfirmed, likesService, nextFreeTask, nextLikesVideo, pending, pendingNotified, runService } from './lib/zefame.js';
 import 'dotenv/config';
 import { computeCooldownUntil } from './lib/cooldown.js';
 import { discoverVideosForAccount, filterNewVideos } from './lib/discovery.js';
@@ -53,11 +53,32 @@ async function main() {
   const now = new Date();
   const allServices = process.env.ZEFAME_FREE_SERVICES === 'true';
   if (allServices || process.env.ZEFAME_FREE_LIKES === 'true') {
+    const unconfirmed = states.find(isUnconfirmed);
+    if (unconfirmed) {
+      console.log(pending);
+      if (unconfirmed.last_message === pending && process.env.DRY_RUN === 'false') {
+        const account = accounts.find(a => a.id === unconfirmed.account_id);
+        const video = videos.find(v => v.id === unconfirmed.video_id);
+        const sent = await sendTelegramMessage(
+          `⚠️ Queue paused: ${account?.label ?? unconfirmed.platform} • ${unconfirmed.service_type}\n` +
+          `${video?.url ?? account?.profile_url ?? ''}\nZefame did not confirm this request. Verify it before retrying.`
+        );
+        if (sent) {
+          const { error } = await db.from('service_states').update({ last_message: pendingNotified })
+            .eq('id', unconfirmed.id).eq('last_message', pending);
+          if (error) throw error;
+        }
+      }
+      return;
+    }
     const likes = allServices ? undefined : nextLikesVideo(accounts, videos, states, now);
     const target = allServices ? nextFreeTask(accounts, videos, states, now) : likes && {
       ...likes, platform: likes.account.platform, targetUrl: likes.video.url, serviceType: likesService(likes.account.platform),
     };
-    if (!target) return;
+    if (!target) {
+      console.log('No eligible free service. Check queued links and active cooldowns.');
+      return;
+    }
     if (process.env.DRY_RUN !== 'false') {
       console.log(`[DRY RUN] Next free ${target.serviceType} request: ${target.targetUrl}`);
       return;
@@ -66,15 +87,34 @@ async function main() {
       accountId: target.account.id, videoId: target.video?.id ?? null,
       platform: target.platform, serviceType: target.serviceType,
     };
+    const accountVideos = videos.filter(v => v.enabled && v.account_id === target.account.id);
+    const item = target.video
+      ? `Video ${accountVideos.findIndex(v => v.id === target.video?.id) + 1}`
+      : 'Profile';
+    const label = `${item} ${target.serviceType} • ${target.account.label}\n${target.targetUrl}`;
+    let submissionStarted = false;
     const result = await runService(target, async () => {
       await recordCheckOutcome(db, { ...identifiers, checkedAt: new Date().toISOString(),
         status: 'error', cooldownUntil: null, message: pending });
+      submissionStarted = true;
+    }).catch(async (error: unknown) => {
+      console.error('Free service attempt failed:', error);
+      if (submissionStarted) {
+        const sent = await sendTelegramMessage(`⚠️ Queue paused: ${label}\nZefame did not confirm this request. Verify it before retrying.`);
+        if (sent) {
+          await recordCheckOutcome(db, { ...identifiers, checkedAt: new Date().toISOString(),
+            status: 'error', cooldownUntil: null, message: pendingNotified });
+        }
+        throw error;
+      }
+      return { status: 'error' as const, message: 'Could not start the Zefame submission.', cooldownMinutes: undefined };
     });
     const finished = new Date();
     await recordCheckOutcome(db, { ...identifiers, checkedAt: finished.toISOString(),
       status: result.status, message: result.message,
       cooldownUntil: computeCooldownUntil(identifiers.serviceType, result.status, finished, settings, result.cooldownMinutes) });
-    await sendTelegramMessage(`${target.account.label} • ${target.serviceType} • ${target.targetUrl}\n${result.message}`);
+    const prefix = result.status === 'ready' ? '✅ Done' : '⚠️ Update';
+    await sendTelegramMessage(`${prefix} ${label}\n${result.message}`);
     return;
   }
   const tasks = planRotationTasks({

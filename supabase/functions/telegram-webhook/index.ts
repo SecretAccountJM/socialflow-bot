@@ -237,13 +237,19 @@ Deno.serve(async (req) => {
         if (!latest) {
           pendingCount++;
           svcLines.push(`  ⚪ ${svc}: Pending (hindi pa na-check)`);
+        } else if (latest.last_message?.startsWith('Zefame accepted ')) {
+          doneCount++;
+          svcLines.push(`  ✅ ${svc}: Confirmed${remaining ? ` (cooldown ${remaining})` : ''}`);
+        } else if (latest.last_message?.startsWith('Submission outcome unknown.')) {
+          pendingCount++;
+          svcLines.push(`  ⚠️ ${svc}: Queue paused (confirmation missing)`);
         } else if (latest.status === 'blocked_captcha') {
           pendingCount++;
           svcLines.push(`  🛑 ${svc}: Paused (CAPTCHA${remaining ? `, ${remaining}` : ''})`);
         } else if (remaining) {
-          doneCount++;
-          const tag = latest.status === 'daily_limit' ? 'Daily Limit' : 'Done / Cooldown';
-          svcLines.push(`  ✅ ${svc}: ${tag} (${remaining})`);
+          pendingCount++;
+          const tag = latest.status === 'daily_limit' ? 'Daily limit' : 'Waiting';
+          svcLines.push(`  ⏳ ${svc}: ${tag} (${remaining})`);
         } else {
           pendingCount++;
           svcLines.push(`  🟡 ${svc}: Ready / Pending next run`);

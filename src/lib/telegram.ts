@@ -1,11 +1,11 @@
-export async function sendTelegramMessage(text: string): Promise<void> {
+export async function sendTelegramMessage(text: string): Promise<boolean> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_ALLOWED_USER_ID;
 
   if (!token || !chatId) {
     console.log('[Telegram skipped - missing TELEGRAM_BOT_TOKEN or TELEGRAM_ALLOWED_USER_ID]');
     console.log(text);
-    return;
+    return false;
   }
 
   const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -22,4 +22,5 @@ export async function sendTelegramMessage(text: string): Promise<void> {
     const body = await res.text();
     throw new Error(`Telegram API error (${res.status}): ${body}`);
   }
+  return true;
 }
