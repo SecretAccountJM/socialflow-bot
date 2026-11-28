@@ -2,6 +2,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import type { Account, CheckResult, ServiceState, Video } from '../types.js';
 import { resolveServiceMonitorUrl, type Platform, type PlannedTask, ACCOUNT_LEVEL_SERVICES, PLATFORM_SERVICES } from '../types.js';
 import { attemptPage, classifyFailure, logEvent, pageHttpIssue, safeText, type BrowserEvidence } from './diagnostics.js';
+import { isEligible } from './cooldown.js';
 import { classifyPageText } from './monitor.js';
 
 export const manuallyConfirmed = 'Zefame accepted the request (manually verified).';
@@ -18,7 +19,14 @@ export function isUnconfirmed(state: ServiceState): boolean {
   return [pending, pendingNotified, pendingAlertClaimed].includes(state.last_message ?? '');
 }
 
+function hasActiveProviderRestriction(states: ServiceState[], now: Date): boolean {
+  return states.some(state =>
+    ['cooldown', 'daily_limit', 'blocked_captcha'].includes(state.status) && !isEligible(state, now)
+  );
+}
+
 export function nextLikesVideo(accounts: Account[], videos: Video[], states: ServiceState[], now: Date) {
+  if (hasActiveProviderRestriction(states, now)) return;
   const likes = states.filter(s => s.service_type === likesService(s.platform));
   if (likes.some(s => isUnconfirmed(s) ||
     (s.cooldown_until && Date.parse(s.cooldown_until) > now.getTime()))) return;
@@ -38,7 +46,7 @@ export function nextLikesVideo(accounts: Account[], videos: Video[], states: Ser
 
 export function nextFreeTask(accounts: Account[], videos: Video[], states: ServiceState[], now: Date): PlannedTask | undefined {
   const active = (s: ServiceState) => Date.parse(s.cooldown_until ?? '') > now.getTime();
-  if (states.some(s => active(s) && ['cooldown', 'daily_limit', 'blocked_captcha'].includes(s.status))) return;
+  if (hasActiveProviderRestriction(states, now)) return;
   const confirmed = states.filter(s => [accepted, previousAcceptance, manuallyConfirmed, 'Zefame accepted the request.'].includes(s.last_message ?? ''))
     .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
   const queue = accounts.filter(a => a.enabled).sort((a,b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));

@@ -219,9 +219,17 @@ describe('cooldown helpers', () => {
     expect(Date.parse(viewsUntil!) - NOW.getTime()).toBe(60 * 60_000);
   });
 
+  it('uses the longer of the provider and local cooldowns', () => {
+    const settings = { default_cooldown_minutes: 60, followers_cooldown_hours: 24 };
+    expect(computeCooldownUntil('likes', 'cooldown', NOW, settings, 15)).toBe(ONE_HOUR_LATER);
+    expect(computeCooldownUntil('likes', 'cooldown', NOW, settings, 120)).toBe(new Date(NOW.getTime() + 120 * 60_000).toISOString());
+    expect(computeCooldownUntil('likes', 'daily_limit', NOW, settings, 15)).toBe(ONE_DAY_LATER);
+  });
+
   it('parses human cooldown text into minutes', () => {
     expect(parseCooldownMinutes('Please wait 1 hour 30 minutes')).toBe(90);
     expect(parseCooldownMinutes('Try again in 15 mins')).toBe(15);
     expect(parseCooldownMinutes('Wait 45 seconds')).toBe(1);
+    expect(parseCooldownMinutes('Please wait 14m30s')).toBe(15);
   });
 });

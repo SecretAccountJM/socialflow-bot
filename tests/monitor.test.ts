@@ -23,12 +23,13 @@ describe('classifyPageText', () => {
 
   it('detects real cooldown messages with minutes/seconds', () => {
     const result = classifyPageText(
-      'Please wait 14m 30s before using this service again.',
+      'Delivery can take 24 hours. Please wait 14m 30s before using this service again. Try in 3 minutes in the FAQ.',
       'tiktok',
       'views'
     );
     expect(result.status).toBe('cooldown');
-    expect(result.cooldownMinutes).toBe(14);
+    expect(result.cooldownMinutes).toBe(15);
+    expect(classifyPageText('Cooldown:14m30s', 'tiktok', 'views').cooldownMinutes).toBe(15);
   });
 
   it('stops immediately when CAPTCHA or Cloudflare challenge is present', () => {

@@ -7,7 +7,7 @@ import {
   type ServiceType,
 } from '../types.js';
 import { attemptPage, logEvent, pageHttpIssue, safeText } from './diagnostics.js';
-import { parseCooldownMinutes } from './cooldown.js';
+import { findCooldownNotice } from './cooldown.js';
 
 const RESTRICTION_PATTERNS = [
   /verify you are human/i,
@@ -24,13 +24,6 @@ const DAILY_LIMIT_PATTERNS = [
   /daily limit reached/i,
   /come back tomorrow/i,
   /try again tomorrow/i,
-];
-
-// Match only real countdown/cooldown messages with an explicit time value (e.g. "Please wait 14m 30s")
-const COOLDOWN_PATTERNS = [
-  /please wait\s+\d+\s*(?:h|hr|hour|m|min|minute|s|sec|second)/i,
-  /try again in\s+\d+\s*(?:h|hr|hour|m|min|minute|s|sec|second)/i,
-  /cooldown.*?\d+\s*(?:h|hr|hour|m|min|minute|s|sec|second)/i,
 ];
 
 /**
@@ -57,14 +50,15 @@ export function classifyPageText(
     };
   }
 
-  if (COOLDOWN_PATTERNS.some((p) => p.test(bodyText))) {
-    const detectedMinutes = parseCooldownMinutes(bodyText);
+  const cooldown = findCooldownNotice(bodyText);
+  if (cooldown) {
+    const detectedMinutes = cooldown.minutes;
     return {
       status: 'cooldown',
       cooldownMinutes: detectedMinutes,
       message: detectedMinutes
         ? `Cooldown active (~${detectedMinutes}m remaining).`
-        : 'Cooldown active; rotating to next item.',
+        : 'Cooldown active; waiting before retrying.',
     };
   }
 

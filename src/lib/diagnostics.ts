@@ -11,7 +11,7 @@ export function dataDirectory(): string {
 
 export function safeText(value: unknown): string {
   let text = stripVTControlCharacters(value instanceof Error ? value.message : String(value));
-  for (const name of ['TELEGRAM_BOT_TOKEN', 'SUPABASE_SERVICE_ROLE_KEY', 'GITHUB_TOKEN', 'TELEGRAM_WEBHOOK_SECRET']) {
+  for (const name of ['TELEGRAM_BOT_TOKEN', 'SUPABASE_SERVICE_ROLE_KEY', 'GITHUB_TOKEN', 'TELEGRAM_WEBHOOK_SECRET', 'ZEFAME_API_KEY']) {
     const secret = process.env[name];
     if (secret) text = text.replaceAll(secret, '[redacted]');
   }
