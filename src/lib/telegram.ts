@@ -10,6 +10,7 @@ export async function sendTelegramMessage(text: string): Promise<boolean> {
 
   const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
     method: 'POST',
+    signal: AbortSignal.timeout(10_000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       chat_id: chatId,

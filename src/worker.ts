@@ -92,6 +92,13 @@ async function main() {
       ? `Video ${accountVideos.findIndex(v => v.id === target.video?.id) + 1}`
       : 'Profile';
     const label = `${item} ${target.serviceType} • ${target.account.label}\n${target.targetUrl}`;
+    try {
+      await sendTelegramMessage(
+        `⏳ Ongoing: ${label}\nChecking Zefame. Please wait for the result.`
+      );
+    } catch (error) {
+      console.error('Could not send the Telegram progress update:', error);
+    }
     let submissionStarted = false;
     const result = await runService(target, async () => {
       await recordCheckOutcome(db, { ...identifiers, checkedAt: new Date().toISOString(),
