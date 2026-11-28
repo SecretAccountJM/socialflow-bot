@@ -15,6 +15,10 @@ const db = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false },
 });
 
+const UNCONFIRMED = 'Submission outcome unknown. Check the request before resuming.';
+const NOTIFIED_HOLD = UNCONFIRMED + ' Telegram notified.';
+const MANUAL_CONFIRMATION = 'Zefame accepted the request (manually verified).';
+
 const PLATFORM_SERVICES: Record<string, string[]> = {
   instagram: ['likes', 'views', 'followers', 'story_views'],
   youtube: ['views', 'likes', 'subscribers'],
@@ -110,6 +114,8 @@ Deno.serve(async (req) => {
         '• /add <video_url> [account_label]',
         '• /status [account_no_or_label] — check done vs pending per service',
         '  Example: /status 1  or  /status FB1',
+        '• /holds — show requests waiting for manual review',
+        '• /confirm <request_id> — record a verified Zefame success',
         '• /list — show accounts, videos, and cooldowns',
         '• /remove <video_id_prefix> — remove a video',
         '• /check — run check immediately via GitHub Actions',
@@ -126,6 +132,61 @@ Deno.serve(async (req) => {
       .update({ auto_check_enabled: enabled, updated_at: new Date().toISOString() })
       .eq('id', 1);
     await reply(chatId, enabled ? '▶️ Auto-check RESUMED.' : '⏸️ Auto-check PAUSED.');
+    return new Response('OK', { status: 200 });
+  }
+
+  if (text === '/holds') {
+    // This command includes links from the private service queue.
+    if (!TELEGRAM_ALLOWED_USER_ID || userId !== TELEGRAM_ALLOWED_USER_ID || message.chat.type !== 'private') {
+      return new Response('OK', { status: 200 });
+    }
+    const { data, error } = await db.from('service_states')
+      .select('id,platform,service_type,accounts(label,profile_url),videos(url)')
+      .eq('last_message', NOTIFIED_HOLD)
+      .order('last_checked_at', { ascending: false }).limit(10);
+    if (error) {
+      await reply(chatId, 'Could not load the requests on hold.');
+      return new Response('OK', { status: 200 });
+    }
+    if (!data?.length) {
+      await reply(chatId, 'Walang request na naghihintay ng manual review.');
+      return new Response('OK', { status: 200 });
+    }
+    await reply(chatId, 'I-check muna kung tinanggap na ang dating request. Gamitin lang ang /confirm kapag verified ang Success. Kung hindi matiyak ang dating resulta, hayaan itong naka-hold.');
+    for (const row of data) {
+      const account = Array.isArray(row.accounts) ? row.accounts[0] : row.accounts;
+      const video = Array.isArray(row.videos) ? row.videos[0] : row.videos;
+      const servicePage = row.platform === 'tiktok' && ['likes', 'shares'].includes(row.service_type)
+        ? 'Service: https://zefame.com/en/free-tiktok-' + row.service_type
+        : '';
+      await reply(chatId, [
+        `⚠️ ${account?.label ?? row.platform} • ${row.service_type}`,
+        video?.url ?? account?.profile_url ?? '',
+        servicePage,
+        `/confirm ${row.id}`,
+      ].filter(Boolean).join('\n'));
+    }
+    return new Response('OK', { status: 200 });
+  }
+
+  if (/^\/confirm(?:\s|$)/.test(text)) {
+    if (!TELEGRAM_ALLOWED_USER_ID || userId !== TELEGRAM_ALLOWED_USER_ID || message.chat.type !== 'private') {
+      return new Response('OK', { status: 200 });
+    }
+    const id = text.split(/\s+/)[1] ?? '';
+    if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) {
+      await reply(chatId, 'Gamitin ang /holds at kopyahin ang /confirm command ng verified request.');
+      return new Response('OK', { status: 200 });
+    }
+    const now = new Date().toISOString();
+    const { data, error } = await db.from('service_states')
+      .update({ status: 'ready', last_message: MANUAL_CONFIRMATION, last_checked_at: now, updated_at: now })
+      .eq('id', id).eq('last_message', NOTIFIED_HOLD).select('id').maybeSingle();
+    await reply(chatId, error
+      ? 'Could not record the confirmation.'
+      : data
+        ? '✅ Na-record ang manual confirmation. Hindi na awtomatikong uulitin ang request na ito.'
+        : 'Walang matching request na naka-hold. I-check ang /holds.');
     return new Response('OK', { status: 200 });
   }
 

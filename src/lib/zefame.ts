@@ -3,6 +3,7 @@ import type { Account, CheckResult, ServiceState, Video } from '../types.js';
 import { resolveServiceMonitorUrl, type Platform, type PlannedTask, ACCOUNT_LEVEL_SERVICES, PLATFORM_SERVICES } from '../types.js';
 import { classifyPageText } from './monitor.js';
 
+export const manuallyConfirmed = 'Zefame accepted the request (manually verified).';
 const previousAcceptance = 'Zefame accepted the free TikTok likes request.';
 export const accepted = 'Zefame accepted the free likes request.';
 export function likesService(platform: Platform): 'reactions' | 'likes' {
@@ -19,14 +20,15 @@ export function nextLikesVideo(accounts: Account[], videos: Video[], states: Ser
   const likes = states.filter(s => s.service_type === likesService(s.platform));
   if (likes.some(s => isUnconfirmed(s) ||
     (s.cooldown_until && Date.parse(s.cooldown_until) > now.getTime()))) return;
-  const history = likes.filter(s => s.last_message === accepted || s.last_message === previousAcceptance)
+  const history = likes.filter(s => [accepted, previousAcceptance, manuallyConfirmed].includes(s.last_message ?? ''))
     .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
   const queue = accounts.filter(a => a.enabled)
     .sort((a, b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   const last = queue.findIndex(a => a.id === history[0]?.account_id);
   for (const account of [...queue.slice(last + 1), ...queue.slice(0, last + 1)]) {
     const rank = (v: Video) => history.find(s => s.video_id === v.id)?.last_checked_at ?? '';
-    const video = videos.filter(v => v.enabled && v.account_id === account.id && v.platform === account.platform)
+    const video = videos.filter(v => v.enabled && v.account_id === account.id && v.platform === account.platform &&
+      !likes.some(state => state.video_id === v.id && state.last_message === manuallyConfirmed))
       .sort((a, b) => rank(a).localeCompare(rank(b)) || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id))[0];
     if (video) return { account, video };
   }
@@ -35,7 +37,7 @@ export function nextLikesVideo(accounts: Account[], videos: Video[], states: Ser
 export function nextFreeTask(accounts: Account[], videos: Video[], states: ServiceState[], now: Date): PlannedTask | undefined {
   const active = (s: ServiceState) => Date.parse(s.cooldown_until ?? '') > now.getTime();
   if (states.some(s => active(s) && ['cooldown', 'daily_limit', 'blocked_captcha'].includes(s.status))) return;
-  const confirmed = states.filter(s => [accepted, previousAcceptance, 'Zefame accepted the request.'].includes(s.last_message ?? ''))
+  const confirmed = states.filter(s => [accepted, previousAcceptance, manuallyConfirmed, 'Zefame accepted the request.'].includes(s.last_message ?? ''))
     .sort((a, b) => (b.last_checked_at ?? '').localeCompare(a.last_checked_at ?? ''));
   const queue = accounts.filter(a => a.enabled).sort((a,b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label) || a.id.localeCompare(b.id));
   const start = queue.findIndex(a => a.id === confirmed[0]?.account_id) + 1;
@@ -46,9 +48,16 @@ export function nextFreeTask(accounts: Account[], videos: Video[], states: Servi
       const matches = (s: ServiceState) => s.platform === account.platform && s.service_type === serviceType;
       if (states.some(s => matches(s) && (active(s) || isUnconfirmed(s)))) continue;
       const base = { account, platform: account.platform, serviceType };
-      if (ACCOUNT_LEVEL_SERVICES.has(serviceType)) return { ...base, video: null, targetUrl: account.profile_url };
+      const manuallyCompleted = (videoId: string | null) => states.some(state =>
+        matches(state) && state.account_id === account.id && state.video_id === videoId &&
+        state.last_message === manuallyConfirmed
+      );
+      if (ACCOUNT_LEVEL_SERVICES.has(serviceType)) {
+        if (manuallyCompleted(null)) continue;
+        return { ...base, video: null, targetUrl: account.profile_url };
+      }
       const rank = (v: Video) => confirmed.find(s => matches(s) && s.video_id === v.id)?.last_checked_at ?? '';
-      const video = videos.filter(v => v.enabled && v.account_id === account.id && v.platform === account.platform &&
+      const video = videos.filter(v => v.enabled && v.account_id === account.id && v.platform === account.platform && !manuallyCompleted(v.id) &&
         (account.platform !== 'instagram' || serviceType !== 'views' || /\/reels?\//i.test(v.url)))
         .sort((a,b) => rank(a).localeCompare(rank(b)) || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id))[0];
       if (video) return { ...base, video, targetUrl: video.url };
@@ -60,6 +69,10 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
   const { serviceType: service, platform } = task;
   const url = resolveServiceMonitorUrl('https://zefame.com', platform, service);
   if (!url) throw new Error('Missing likes page');
+  let turnstileFailed = false;
+  page.on('console', message => {
+    if (/Turnstile verification failed/i.test(message.text())) turnstileFailed = true;
+  });
   const response = await page.goto(url, { waitUntil: 'domcontentloaded' });
   const status = response?.status();
   if (status === 429) {
@@ -79,10 +92,12 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
   const body = page.locator('body');
   const verificationFrame = page.locator('iframe[src*="challenges.cloudflare.com"]:visible').first();
   const classify = async (): Promise<CheckResult> => {
-    if (await verificationFrame.isVisible()) {
+    if (turnstileFailed || await verificationFrame.isVisible()) {
       return {
         status: 'blocked_captcha',
-        message: 'Zefame requires manual browser verification.',
+        message: turnstileFailed
+          ? 'Zefame Turnstile verification failed. Manual verification is required.'
+          : 'Zefame requires manual browser verification.',
       };
     }
     return classifyPageText(await body.innerText(), platform, service);
@@ -101,7 +116,7 @@ export async function submitService(page: Page, task: PlannedTask, beforeClick: 
   if (await success.isVisible()) throw new Error('Confirmation already visible before submission');
   await beforeClick();
   await button.click();
-  const errorHeading = page.getByRole('heading', { name: /an error occurred\. please try again/i });
+  const errorHeading = page.getByRole('heading', { name: /^(?:order error|an error occurred\. please try again\.?)$/i });
   const countdown = page.getByText(/please wait for the countdown to finish/i).first();
   const timer = page.locator('#timeTimer');
   let stage: 'submitted' | 'countdown' | 'processing' = 'submitted';

@@ -61,7 +61,7 @@ async function main() {
         const video = videos.find(v => v.id === unconfirmed.video_id);
         const sent = await sendTelegramMessage(
           `⚠️ Service on hold: ${account?.label ?? unconfirmed.platform} • ${unconfirmed.service_type}\n` +
-          `${video?.url ?? account?.profile_url ?? ''}\nZefame did not confirm this request. Verify it before retrying.`
+          `${video?.url ?? account?.profile_url ?? ''}\nZefame did not confirm this request. Use /holds to review it before retrying.`
         );
         if (sent) {
           const { error } = await db.from('service_states').update({ last_message: pendingNotified })
@@ -100,7 +100,7 @@ async function main() {
     }).catch(async (error: unknown) => {
       console.error('Free service attempt failed:', error);
       if (submissionStarted) {
-        const sent = await sendTelegramMessage(`⚠️ Service on hold: ${label}\nZefame did not confirm this request. Verify it before retrying.`);
+        const sent = await sendTelegramMessage(`⚠️ Service on hold: ${label}\nZefame did not confirm this request. Use /holds to review it before retrying.`);
         if (sent) {
           await recordCheckOutcome(db, { ...identifiers, checkedAt: new Date().toISOString(),
             status: 'error', cooldownUntil: null, message: pendingNotified });
@@ -110,13 +110,16 @@ async function main() {
       return { status: 'error' as const, message: 'Could not start the Zefame submission.', cooldownMinutes: undefined };
     });
     const finished = new Date();
-    // A verification prompt after the click leaves the actual order outcome unknown.
-    const needsReview = submissionStarted && result.status === 'blocked_captcha';
+    // Hold this target for manual verification when the provider restricts access.
+    const needsReview = result.status === 'blocked_captcha';
     await recordCheckOutcome(db, { ...identifiers, checkedAt: finished.toISOString(),
       status: result.status, message: needsReview ? pending : result.message,
       cooldownUntil: computeCooldownUntil(identifiers.serviceType, result.status, finished, settings, result.cooldownMinutes) });
     const prefix = result.status === 'ready' ? '✅ Done' : '⚠️ Update';
-    const sent = await sendTelegramMessage(`${prefix} ${label}\n${result.message}`);
+    const instructions = needsReview
+      ? '\nUse /holds in this chat to review the request. Confirm it only after Zefame shows Success.'
+      : '';
+    const sent = await sendTelegramMessage(`${prefix} ${label}\n${result.message}${instructions}`);
     if (needsReview && sent) {
       await db.from('service_states').update({ last_message: pendingNotified })
         .eq('account_id', identifiers.accountId)

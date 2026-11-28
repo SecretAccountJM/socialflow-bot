@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { accepted, likesService, nextFreeTask, nextLikesVideo, pendingNotified } from '../src/lib/zefame.js';
+import { accepted, likesService, nextFreeTask, nextLikesVideo, pendingNotified, manuallyConfirmed } from '../src/lib/zefame.js';
 import type { Account, Video, ServiceState } from '../src/types.js';
 
 it('alternates accounts and advances each video queue only after acceptance', () => {
@@ -68,6 +68,11 @@ it('leaves unconfirmed TikTok likes on hold and selects shares without retrying 
     last_checked_at: now.toISOString() }));
 
   expect(nextFreeTask([account], [video], states, now)?.serviceType).toBe('shares');
+
+  states[1].last_message = manuallyConfirmed;
+  states[1].status = 'ready';
+  expect(nextFreeTask([account], [video], states, now)?.serviceType).toBe('shares');
+  expect(nextLikesVideo([account], [video], states, now)).toBeUndefined();
 
   // An explicit provider cooldown continues to block live submissions.
   states[0].status = 'cooldown';
